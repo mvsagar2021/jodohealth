@@ -15,8 +15,9 @@ router.post("/forgot_password", authcontroller.forgot_password)
 router.get('/forget_page', authcontroller.get_forget_page);
 
 
-router.post("/register-login", authcontroller.userRegisterLogin);
-router.post("/verify-otp", authcontroller.verifyOtp);
+router.post("/check-user", authcontroller.checkUserStatus);
+router.post("/set-pin", authcontroller.setPin);
+router.post("/login-pin", authcontroller.loginWithPin);
 router.post("/verify-email-otp", authcontroller.verifyEmailOtp);
 
 

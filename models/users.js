@@ -63,6 +63,10 @@ module.exports = function(sequelize, DataTypes) {
       type: DataTypes.TEXT,
       allowNull: true
     },
+    pin: {
+      type: DataTypes.STRING(255),
+      allowNull: true
+    },
     user_status: {
       type: DataTypes.TINYINT,
       allowNull: false,

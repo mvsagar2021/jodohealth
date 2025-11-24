@@ -413,50 +413,101 @@ module.exports = {
   //   } catch (error) {
   //     console.log(error);
   //     return helper.error500(res, "Internal Server Error");
+
   //   }
   // },
 
-  userRegisterLogin: async (req, res) => {
+  checkUserStatus: async (req, res) => {
     try {
       const required = { phone: req.body.phone };
-      const non_required = { role_type: 'User' };
+      const non_required = {};
       let requestData = await helper.vaildObject(required, non_required, res);
-  
+
+      if (!requestData) {
+        return;
+      }
+
       let user = await db.users.findOne({
         where: { phone: requestData.phone },
         raw: true,
       });
-  
+
       if (!user) {
-        // Create the user if not found
+        // New User
         user = await db.users.create({
           phone: requestData.phone,
+          role_type: 'User',
         });
-  
-        console.log("User created successfully:", user);
+        return helper.success(res, "New user, please set PIN", { status: "NEW_USER", user });
       }
-  
-      // Ensure user object is properly initialized
-      if (!user || !user.id) {
-        throw new Error("Failed to create or retrieve user.");
-      }
-      const otp = await sendOtp(`91${requestData.phone}`);
 
-      // const otp =sendOtp(`91${requestData.phone}`);
-      console.log(otp,"aaaaaaaaaaa")
-      const otpSentAt = new Date().getTime();
-  
+      if (!user.pin) {
+        // User exists but no PIN
+        return helper.success(res, "Please set your PIN", { status: "PIN_NOT_SET", user });
+      }
+
+      // User exists and has PIN
+      return helper.success(res, "Please enter your PIN", { status: "PIN_REQUIRED", user });
+
+    } catch (error) {
+      console.log(error);
+      return helper.error500(res, "Internal Server Error");
+    }
+  },
+
+  setPin: async (req, res) => {
+    try {
+      const { phone, pin } = req.body;
+
+      if (!phone || !pin) {
+        return helper.error400(res, "Phone and PIN are required");
+      }
+
+      const user = await db.users.findOne({
+        where: { phone },
+        raw: true,
+      });
+
+      if (!user) {
+        return helper.error403(res, "User not found");
+      }
+
+      const hashedPin = await bcrypt.hash(pin, 10);
+
       await db.users.update(
-        { otp, otpSentAt, otpSent: false },
+        { pin: hashedPin },
         { where: { id: user.id } }
       );
-  
-      // Send the OTP using MSG91
-      sendOtp(`91${requestData.phone}`); // Ensure the mobile number is in the correct format with country code
-      // sendOtp(`917619850994`); 
-      // Return the response indicating success
-      return helper.success(res, "OTP sent successfully", { otpSent: true });
-  
+
+      const token = jwt.sign(
+        {
+          id: user.id,
+          email: user.email,
+          role_type: user.role_type,
+          device_token: "433324324",
+        },
+        "my_secret_key",
+        {
+          expiresIn: "8h"
+        }
+      );
+
+      const userDetail = await db.users.findOne({
+        where: { id: user.id },
+        raw: true,
+      });
+
+      const responseUserDetail = {
+        id: userDetail.id,
+        name: userDetail.name,
+        phone: userDetail.phone,
+        role_type: userDetail.role_type,
+        avatar: userDetail.avatar,
+        subscription_status: userDetail.subscription_status,
+      };
+
+      return helper.success(res, "PIN set successfully", { user: responseUserDetail, token });
+
     } catch (error) {
       console.log(error);
       return helper.error500(res, "Internal Server Error");
@@ -526,21 +577,12 @@ module.exports = {
   //     return helper.error500(res, "Internal Server Error");
   //   }
   // },
-  verifyOtp: async (req, res) => {
+  loginWithPin: async (req, res) => {
     try {
-      const { phone, otp } = req.body;
+      const { phone, pin } = req.body;
   
-      if (!phone || !otp) {
-        return helper.error400(res, "Phone number and OTP are required");
-      }
-  
-      const mobile = `91${phone}`; // Assuming you are dealing with Indian phone numbers
-  
-      // Verify OTP via MSG91
-      const msg91Response = await verifyOtpFromMsg91(mobile, otp);
-  
-      if (msg91Response.type !== "success") {
-        return helper.error403(res, "Invalid OTP or phone number");
+      if (!phone || !pin) {
+        return helper.error400(res, "Phone number and PIN are required");
       }
   
       // Find the user by phone number
@@ -552,20 +594,16 @@ module.exports = {
       if (!user) {
         return helper.error403(res, "User not found");
       }
-  
-      // Check if OTP has expired (optional, since MSG91 handles it)
-      const otpSentAt = user.otpSentAt;
-      const otpValidityDuration = 5 * 60 * 1000; // 5 minutes in milliseconds
-      const currentTime = new Date().getTime();
-      if (currentTime - otpSentAt > otpValidityDuration) {
-        return helper.error403(res, "OTP has expired");
+
+      if (!user.pin) {
+        return helper.error403(res, "PIN not set. Please set a PIN first.");
       }
   
-      // Mark OTP as used and reset otpSent
-      await db.users.update(
-        { otpSent: false, otp: null, otpSentAt: null }, // Clear the OTP
-        { where: { id: user.id } }
-      );
+      const isMatch = await bcrypt.compare(pin, user.pin);
+
+      if (!isMatch) {
+        return helper.error403(res, "Invalid PIN");
+      }
   
       // Generate and send a login token
       const token = jwt.sign(
@@ -582,7 +620,7 @@ module.exports = {
       );
   
       // Respond with success and the token
-      return helper.success(res, "OTP verified successfully", {
+      return helper.success(res, "Login successfully", {
         user: {
           id: user.id,
           role_type: "User",
